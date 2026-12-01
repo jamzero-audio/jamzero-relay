@@ -34,7 +34,7 @@ UDP senders can lie about their address, so the UDP side is guarded:
 - all replies together are capped at 2000 packets and 256 KB per second;
 - at most 4096 addresses are tracked at once.
 
-AoO sets no limit on TCP connections, so that limit comes from the hosting: `deploy/fly.toml` caps connections, and the
+AoO sets no limit on TCP connections, so that limit comes from the hosting: `fly.toml` caps connections, and the
 systemd unit caps open files.
 
 ## AoO
@@ -85,7 +85,7 @@ received, answered and dropped (and why).
 
 ## Deploy
 
-- **Fly.io**: `deploy/fly.toml`. Allocate a dedicated IPv4 first (`fly ips allocate-v4`): Fly only carries UDP on one.
+- **Fly.io**: `fly.toml` (at the root, where `fly` looks for it). Allocate a dedicated IPv4 first (`fly ips allocate-v4`): Fly only carries UDP on one.
   The file binds UDP to `fly-global-services`, declares the TCP and UDP services, caps TCP connections and keeps a single
   machine always running (rooms live in its memory).
 - **A VPS**: `deploy/jamzero-server.service` is a systemd unit.

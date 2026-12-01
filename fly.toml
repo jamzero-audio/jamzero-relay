@@ -5,7 +5,7 @@ app = "jamzero-server"
 primary_region = "cdg"
 
 [build]
-  dockerfile = "../Dockerfile"
+  dockerfile = "Dockerfile"
 
 [env]
   JAMZERO_SERVER_BIND = "fly-global-services"

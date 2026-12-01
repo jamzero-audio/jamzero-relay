@@ -16,7 +16,7 @@ jamzero-server: the Internet meeting point of JamZero (rooms and NAT traversal; 
   sources. Command-line options (`--help`); `JAMZERO_SERVER_BIND` stands for `--bind`.
 - AoO's server does not use a client's TCP address (only the addresses the client reports at login), so a TCP proxy in
   front of it (Fly.io) is harmless. It has no client limit of its own ("TODO: check max. client count" in AoO): the
-  hosting bounds TCP connections (`deploy/fly.toml` concurrency, `LimitNOFILE` in the systemd unit).
+  hosting bounds TCP connections (`fly.toml` concurrency, `LimitNOFILE` in the systemd unit).
 
 ## Rules
 
@@ -32,7 +32,7 @@ jamzero-server: the Internet meeting point of JamZero (rooms and NAT traversal; 
 
 ## Deployment
 
-- Fly.io (`deploy/fly.toml`): UDP needs a dedicated IPv4 and a socket bound to `fly-global-services` (set through
+- Fly.io (`fly.toml`, at the root): UDP needs a dedicated IPv4 and a socket bound to `fly-global-services` (set through
   `[env]`); TCP listens on all addresses; one machine, never stopped (rooms are in memory, anycast must not split them).
   Not tested on Fly: check that the clients' UDP source ports reach the server unchanged.
 - VPS: `deploy/jamzero-server.service` (systemd, dynamic user, IPv4/IPv6 sockets only). `Dockerfile`: build and tests,
