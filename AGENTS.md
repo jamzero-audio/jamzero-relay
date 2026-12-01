@@ -1,6 +1,6 @@
 # AGENTS.md
 
-jamzero-relay: the UDP relay of JamZero (the client lives in the `jamzero` repository). This file is the only project document.
+jamzero-relay: the UDP relay of JamZero (the client lives in [jamzero](https://github.com/jamzero-audio/jamzero)). This file is the only project document.
 
 ## What it is
 

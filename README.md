@@ -1,6 +1,6 @@
 # jamzero-relay
 
-A UDP relay for JamZero jam sessions over the Internet, built on
+A UDP relay for [JamZero](https://github.com/jamzero-audio/jamzero) jam sessions over the Internet, built on
 [AoO (Audio over OSC)](https://git.iem.at/cm/aoo).
 
 ## Why a relay
@@ -36,8 +36,9 @@ Anything that is not an AoO relay message gets no answer.
 ## AoO
 
 AoO is not copied into this repository: the build downloads it from upstream, pinned to the exact commit the JamZero
-client uses (`cmake/Aoo.cmake`). Both sides must speak the same relay format, so that commit is updated in both
-repositories together. To build without network access, point the build to a local copy, for example the one in the
+client uses (`cmake/Aoo.cmake`; the client vendors the same commit in
+[jamzero](https://github.com/jamzero-audio/jamzero) `third_party/aoo`). Both sides must speak the same relay format, so
+that commit is updated in both repositories together. To build without network access, point the build to a local copy, for example the one in the
 JamZero repository:
 
 ```sh
@@ -94,7 +95,8 @@ relayed musician at 48 kHz, 24-bit mono. Put the server close to the musicians, 
 ## Status
 
 - Built and tested on macOS. Not yet verified: the Linux build, the Docker image, any deployment (Fly.io untested), and
-  the JamZero client using it (the client does not build AoO's relay support yet).
+  the JamZero client using it (the client, in [jamzero](https://github.com/jamzero-audio/jamzero), does not build AoO's
+  relay support yet).
 - Users are not authenticated: AoO relay messages carry nothing to check. Someone forging a sender's address can make
   it "known" for 10 seconds; the per-address limits bound what that allows.
 - IPv4 only.
