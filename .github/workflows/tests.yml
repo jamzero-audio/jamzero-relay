@@ -27,13 +27,12 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
-  # Same tests under AddressSanitizer and UndefinedBehaviorSanitizer with clang (any report not suppressed fails the job)
+  # Same tests under AddressSanitizer and UndefinedBehaviorSanitizer (any report not suppressed fails the job)
+  # GCC: AoO links clang builds with -stdlib=libc++, which Ubuntu's clang does not compile against
   sanitizers:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CC: clang
-      CXX: clang++
       SAN_FLAGS: -fsanitize=address,undefined -fno-omit-frame-pointer
       ASAN_OPTIONS: detect_leaks=1:halt_on_error=1
       UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1:suppressions=${{ github.workspace }}/tests/ubsan.supp
