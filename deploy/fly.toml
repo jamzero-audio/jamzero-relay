@@ -1,0 +1,17 @@
+# Fly.io: UDP needs a dedicated IPv4 (fly ips allocate-v4) and a socket bound to fly-global-services, otherwise replies
+# leave with the wrong source address. Untested on Fly: check that relayed packets keep the clients' ports before relying on it.
+app = "jamzero-relay"
+primary_region = "cdg"
+
+[build]
+  dockerfile = "../Dockerfile"
+
+[experimental]
+  cmd = ["--bind", "fly-global-services", "--port", "7078"]
+
+# A single machine: the relay keeps who is talking in memory, and Fly's anycast must not split a room over several machines
+[[services]]
+  internal_port = 7078
+  protocol = "udp"
+  [[services.ports]]
+    port = 7078
