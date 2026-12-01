@@ -28,7 +28,8 @@ jamzero-server: the Internet meeting point of JamZero (rooms and NAT traversal; 
 - Code and comments in English, one-line comments. Tests: `tests/test_udp_policy.cpp` (the rules) and
   `tests/test_discovery.cpp` (the server on loopback with two real `AooClient`s joining a room and meeting each other;
   relay requests and other datagrams answered by nothing and forwarded nowhere). Run them under sanitizers before
-  committing.
+  committing. CI (`.github/workflows/tests.yml`, Ubuntu): Release tests, GCC ASan+UBSan tests (AoO links clang builds with libc++), the Docker build.
+  `tests/ubsan.supp` silences two UBSan checks inside AoO only (`float-cast-overflow`, `object-size`).
 
 ## Deployment
 
@@ -40,6 +41,6 @@ jamzero-server: the Internet meeting point of JamZero (rooms and NAT traversal; 
 
 ## Status
 
-- Built and tested on macOS (Apple clang, with the local AoO copy; ASan and UBSan clean). Not verified: the Linux build,
+- Built and tested on macOS (Apple clang, with the local AoO copy; ASan clean, UBSan clean outside AoO). Not verified: the Linux build,
   the Docker image, any deployment, the JamZero client using it (it builds AoO with `AOO_NET OFF` today).
 - Not built: authentication (rooms are open by name; AoO group passwords exist), IPv6, metrics beyond the stats line.

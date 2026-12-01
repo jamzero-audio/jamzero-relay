@@ -1,0 +1,5 @@
+# UBSan reports inside AoO, which is not patched (AGENTS.md); our own sources stay fully checked
+# Idle timeouts of 1e12 s whose milliseconds overflow poll()'s int
+float-cast-overflow:*/aoo/src/net/*
+# AooRequest/AooResponse cast to their larger concrete structs
+object-size:*/aoo/src/net/*
