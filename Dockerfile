@@ -7,6 +7,8 @@ RUN cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release && cmake --build /build -j"$
 
 FROM debian:bookworm-slim
 COPY --from=build /build/jamzero-relay /usr/local/bin/jamzero-relay
+# AoO's BSD license requires its notice with the binary
+COPY --from=build /build/_deps/aoo-src/LICENSE /usr/share/doc/jamzero-relay/AOO-LICENSE
 USER nobody
 EXPOSE 7078/udp
 ENTRYPOINT ["/usr/local/bin/jamzero-relay"]
