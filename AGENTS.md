@@ -1,44 +1,45 @@
 # AGENTS.md
 
-jamzero-relay: the UDP relay of JamZero (the client lives in [jamzero](https://github.com/jamzero-audio/jamzero)). This file is the only project document.
+jamzero-server: the Internet meeting point of JamZero (rooms and NAT traversal; the client lives in
+[jamzero](https://github.com/jamzero-audio/jamzero)). This file is the only project document.
 
 ## What it is
 
-- AoO's server has an internal relay: a client sends a relay message naming a destination, the server rewrites the header
-  with the sender's address and forwards it. A signaling server points clients to a relay with `AooServer::setRelayHost`
-  (global or per group). This repository runs only that relay, behind a policy of its own; signaling and address discovery
-  (`/aoo/server/query`) are not answered here.
-- `src/relay_server.*`: owns an IPv4 UDP socket, gives AoO's `AooServer` an external socket (`kAooServerExternalUDPSocket`),
-  hands it AoO relay messages only (binary: first byte `kAooMsgTypeRelay | 0x80`; OSC: `/aoo/relay`), and filters what it
-  sends through the policy in its send callback. Single-threaded loop (`pollOnce`).
-- `src/relay_policy.*` (pure, unit-tested): AoO's relay forwards to any address it is given, which makes a public server an
-  open UDP reflector. The policy only forwards to an endpoint that has itself sent a valid relay message within the timeout
-  (10 s), never to private, loopback, link-local, CGNAT or multicast addresses, and bounds packets and bytes per endpoint
-  and direction (token buckets, 4000 packets/s and 4 MB/s by default: a relayed 64-frame stream is about 750 packets/s per
-  room member) and the number of endpoints (512). Limits are command-line options (`--help`).
-- AoO's `setup()` also opens a TCP listener on the same port; it is never served (no `run()`). Keep TCP closed.
+- AoO's server (`AooServer`) with its internal relay off (`setUseInternalRelay(false)`): the musicians' audio never goes
+  through it. TCP is AoO's own listener (logins, groups = rooms, members; `runTcp()` runs AoO's loop). UDP goes through a
+  socket of ours (`kAooServerExternalUDPSocket`).
+- `src/discovery_server.*`: owns the IPv4 UDP socket, hands AoO only the two UDP messages a client sends a server
+  (`/aoo/server/query`, the public-address query, and `/aoo/server/ping`; OSC, at most 512 bytes) and filters every UDP
+  send through the policy in its send callback. Two threads (TCP loop, UDP loop); the policy is guarded by a mutex.
+- `src/udp_policy.*` (pure, unit-tested): a reply only goes to a source heard within 2 s (a forged query cannot aim
+  replies at a third party), 10 packets/s per source, all replies capped at 2000 packets/s and 256 KB/s, at most 4096
+  sources. Command-line options (`--help`); `JAMZERO_SERVER_BIND` stands for `--bind`.
+- AoO's server does not use a client's TCP address (only the addresses the client reports at login), so a TCP proxy in
+  front of it (Fly.io) is harmless. It has no client limit of its own ("TODO: check max. client count" in AoO): the
+  hosting bounds TCP connections (`deploy/fly.toml` concurrency, `LimitNOFILE` in the systemd unit).
 
 ## Rules
 
 - AoO is pinned to the commit the JamZero client vendors (`cmake/Aoo.cmake`, `61015861…`, develop of 2026-07-04): both
-  sides must speak the same relay format. Update both together. Do not patch AoO; filter in front of it.
+  sides must speak the same protocol. Update both together. Do not patch AoO; filter in front of it.
 - `-DJAMZERO_RELAY_AOO_SOURCE_DIR=<path>` builds from a local AoO tree (offline, e.g. `../jamzero/third_party/aoo`).
-- Code and comments in English, one-line comments. Tests: `tests/test_relay_policy.cpp` (policy) and
-  `tests/test_relay_forward.cpp` (real sockets on loopback through AoO's relay: no reflection to a stranger, forwarding with
-  the source rewritten, non-relay messages unanswered). Run them under sanitizers before committing.
+- No relay. It was built and removed (git history): a public relay carries all the audio of the relayed musicians and
+  can be turned against third parties; that cost and that risk were not worth it.
+- Code and comments in English, one-line comments. Tests: `tests/test_udp_policy.cpp` (the rules) and
+  `tests/test_discovery.cpp` (the server on loopback with two real `AooClient`s joining a room and meeting each other;
+  relay requests and other datagrams answered by nothing and forwarded nowhere). Run them under sanitizers before
+  committing.
 
 ## Deployment
 
-- VPS: `deploy/jamzero-relay.service` (systemd, dynamic user). `Dockerfile`: build and tests, then a small runtime image
-  (`EXPOSE 7078/udp`, user nobody).
-- Fly.io (`deploy/fly.toml`): UDP needs a dedicated IPv4 and `--bind fly-global-services`; one machine only (the endpoint
-  table is in memory and anycast must not split a room). Not tested on Fly: check that relayed packets keep the clients'
-  source ports.
+- Fly.io (`deploy/fly.toml`): UDP needs a dedicated IPv4 and a socket bound to `fly-global-services` (set through
+  `[env]`); TCP listens on all addresses; one machine, never stopped (rooms are in memory, anycast must not split them).
+  Not tested on Fly: check that the clients' UDP source ports reach the server unchanged.
+- VPS: `deploy/jamzero-server.service` (systemd, dynamic user, IPv4/IPv6 sockets only). `Dockerfile`: build and tests,
+  then a small runtime image (TCP and UDP 7078, user nobody, AoO's license notice).
 
 ## Status
 
-- Built and tested on macOS (Apple clang, CMake, with the local AoO copy and with the fetched commit; ASan and UBSan clean).
-  Not verified: the Linux build and the Docker image (the Docker daemon was not running), any deployment, the JamZero client
-  using a relay (it builds AoO with `AOO_NET OFF` today; relaying needs AoO's client side).
-- Not built: authentication of relay users (AoO relay messages carry none; a spoofed source can make an address "known" for
-  10 s, bounded by the per-destination rate), IPv6, metrics export beyond the periodic stats line.
+- Built and tested on macOS (Apple clang, with the local AoO copy; ASan and UBSan clean). Not verified: the Linux build,
+  the Docker image, any deployment, the JamZero client using it (it builds AoO with `AOO_NET OFF` today).
+- Not built: authentication (rooms are open by name; AoO group passwords exist), IPv6, metrics beyond the stats line.

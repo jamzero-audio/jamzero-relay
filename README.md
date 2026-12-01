@@ -1,52 +1,55 @@
-# jamzero-relay
+# jamzero-server
 
-A UDP relay for [JamZero](https://github.com/jamzero-audio/jamzero) jam sessions over the Internet, built on
+The meeting point for [JamZero](https://github.com/jamzero-audio/jamzero) jam sessions over the Internet, built on
 [AoO (Audio over OSC)](https://git.iem.at/cm/aoo).
 
-## Why a relay
+## What it does
 
-JamZero musicians send their audio to each other directly, peer to peer, over UDP. On the Internet most of them sit behind
-a home router (NAT), and JamZero opens a direct path through it with hole punching. That works for most routers, but not
-all of them: some carrier and corporate networks block it. For those musicians the audio has to go through a public
-server in the middle. This is that server.
+JamZero musicians send their audio to each other directly, peer to peer, over UDP. To do that over the Internet they first
+need to find each other and to open a path through their home routers (NAT). This server does exactly that, and nothing
+more:
 
-It does one thing: it forwards audio packets between musicians who cannot reach each other directly. It does not run
-rooms, does not help musicians find each other and does not look at the audio. A relayed path is slower than a direct
-one (the packets take a detour through the server), so it is only a fallback.
+- **Rooms** (over TCP): a musician's JamZero connects, joins a room by name and learns who else is in it.
+- **Public addresses** (over UDP): each JamZero asks "what is my address seen from the Internet?" and the server answers.
+  Members exchange these addresses through the room, then open a direct path to each other (UDP hole punching).
+
+**The audio never goes through this server.** There is no relay: musicians whose routers block hole punching cannot play
+together through it. In exchange the server costs almost nothing in bandwidth (a few short messages per musician per
+session) and cannot be used to send traffic at someone else.
 
 ## How it works
 
-The relay is AoO's own relay, the one built into AoO's server, so it speaks exactly the format the JamZero client sends:
+It runs AoO's own server, with its built-in audio relay switched off. JamZero uses AoO's client, so both sides speak the
+same protocol by construction.
 
-1. A musician's AoO client wraps each audio packet in a relay message that names the final destination.
-2. The relay checks the message (see below), rewrites the header with the sender's address and forwards it.
-3. The receiving client unwraps it and plays it as if it came directly from the sender.
+- **TCP** is served by AoO itself: logins, rooms, members.
+- **UDP** goes through a socket of this server, which only lets two kinds of messages reach AoO: the public-address query
+  and pings. Everything else, including relay requests, is dropped without an answer.
 
-AoO's relay forwards to whatever address a packet names. Left alone, a public server would let anyone bounce traffic at
-any machine on the Internet. So this relay filters in front of it:
+UDP senders can lie about their address, so the UDP side is guarded:
 
-- it only sends to an address that has itself sent a valid relay message in the last 10 seconds;
-- it never sends to private, loopback, link-local, carrier-NAT or multicast addresses;
-- it limits each address, in each direction, to 4000 packets/s and 4 MB/s (a relayed musician uses about 750 packets/s
-  at 64-frame blocks, so this leaves room for about five);
-- it tracks at most 512 addresses at once.
+- it only ever replies to an address that wrote to it in the last 2 seconds, so a forged query cannot aim replies at a
+  third party;
+- each address may send at most 10 packets per second;
+- all replies together are capped at 2000 packets and 256 KB per second;
+- at most 4096 addresses are tracked at once.
 
-Anything that is not an AoO relay message gets no answer.
+AoO sets no limit on TCP connections, so that limit comes from the hosting: `deploy/fly.toml` caps connections, and the
+systemd unit caps open files.
 
 ## AoO
 
 AoO is not copied into this repository: the build downloads it from upstream, pinned to the exact commit the JamZero
 client uses (`cmake/Aoo.cmake`; the client vendors the same commit in
-[jamzero](https://github.com/jamzero-audio/jamzero) `third_party/aoo`). Both sides must speak the same relay format, so
-that commit is updated in both repositories together. To build without network access, point the build to a local copy, for example the one in the
-JamZero repository:
+[jamzero](https://github.com/jamzero-audio/jamzero) `third_party/aoo`). Both sides must speak the same protocol, so
+that commit is updated in both repositories together. To build without network access, point the build to a local copy:
 
 ```sh
 cmake -S . -B build -DJAMZERO_RELAY_AOO_SOURCE_DIR=../jamzero/third_party/aoo
 ```
 
 AoO is under the BSD license (copyright Winfried Ritsch, Christof Ressi and others). Its license text ships in the Docker
-image (`/usr/share/doc/jamzero-relay/AOO-LICENSE`) and has to accompany any other binary you distribute.
+image (`/usr/share/doc/jamzero-server/AOO-LICENSE`) and has to accompany any other binary you distribute.
 
 ## Build and test
 
@@ -58,48 +61,43 @@ cmake --build build
 ctest --test-dir build
 ```
 
-The tests check the filtering rules, then send real packets through AoO's relay on the local machine: a packet to an
-address that never contacted the relay is dropped, forwarded packets carry the sender's address, and anything else gets
-no answer.
+The tests check the UDP rules, then run the server on the local machine with two real AoO clients: they join the same
+room and meet each other, while relay requests and other datagrams get no answer and are forwarded nowhere.
 
 ## Run
 
 ```sh
-build/jamzero-relay --port 7078
+build/jamzero-server --port 7078
 ```
 
-Open **UDP port 7078 only**. AoO also opens a TCP listener on the same port; the relay never uses it, so keep TCP closed
-in the firewall. Every minute the relay prints a line of counters (packets forwarded, dropped and why).
+Open port **7078 in TCP and UDP**. Every minute the server prints a line of counters: clients connected, UDP messages
+received, answered and dropped (and why).
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--bind HOST` | all IPv4 addresses | address to listen on (`fly-global-services` on Fly.io) |
-| `--port PORT` | 7078 | UDP port (AoO's default server port) |
-| `--timeout S` | 10 | a sender is forgotten after this many seconds of silence |
-| `--pps N` | 4000 | packets per second, per address and direction |
-| `--bps N` | 4000000 | bytes per second, per address and direction |
-| `--max-endpoints N` | 512 | addresses tracked at once |
+| `--bind HOST` | all IPv4 addresses | UDP address to listen on (`fly-global-services` on Fly.io; also `JAMZERO_SERVER_BIND`) |
+| `--port PORT` | 7078 | TCP and UDP port (AoO's default server port) |
+| `--source-pps N` | 10 | UDP packets per second from one address |
+| `--reply-pps N` | 2000 | UDP replies per second, all together |
+| `--reply-bps N` | 256000 | UDP reply bytes per second, all together |
+| `--max-sources N` | 4096 | UDP addresses tracked at once |
 | `--stats-every S` | 60 | seconds between counter lines (0: never) |
-| `--allow-private` | off | also relay to private and loopback addresses (tests only) |
 
 ## Deploy
 
-- **A VPS** (any host with a public IPv4): `deploy/jamzero-relay.service` is a systemd unit.
-- **Docker**: `docker build -t jamzero-relay .` builds, runs the tests, then makes a small image running as `nobody`.
-- **Fly.io**: `deploy/fly.toml`. Fly needs a dedicated IPv4 for UDP, the `--bind fly-global-services` option, and a single
-  machine (the relay keeps who is talking in memory).
-
-The bandwidth is the real cost: every relayed stream goes in and out of the server, about 1.2 Mbit/s each way per
-relayed musician at 48 kHz, 24-bit mono. Put the server close to the musicians, since its distance adds to their latency.
+- **Fly.io**: `deploy/fly.toml`. Allocate a dedicated IPv4 first (`fly ips allocate-v4`): Fly only carries UDP on one.
+  The file binds UDP to `fly-global-services`, declares the TCP and UDP services, caps TCP connections and keeps a single
+  machine always running (rooms live in its memory).
+- **A VPS**: `deploy/jamzero-server.service` is a systemd unit.
+- **Docker**: `docker build -t jamzero-server .` builds, runs the tests, then makes a small image running as `nobody`.
 
 ## Status
 
-- Built and tested on macOS. Not yet verified: the Linux build, the Docker image, any deployment (Fly.io untested), and
-  the JamZero client using it (the client, in [jamzero](https://github.com/jamzero-audio/jamzero), does not build AoO's
-  relay support yet).
-- Users are not authenticated: AoO relay messages carry nothing to check. Someone forging a sender's address can make
-  it "known" for 10 seconds; the per-address limits bound what that allows.
-- IPv4 only.
+- Built and tested on macOS (also under the address and undefined-behavior sanitizers). Not yet verified: the Linux build,
+  the Docker image, any deployment (Fly.io untested: check that the clients' UDP ports reach the server unchanged, NAT
+  traversal relies on them), and the JamZero client using it (the client does not build AoO's network part yet).
+- No authentication: anyone can create or join a room by name. Room passwords exist in AoO and can be used by the client.
+- IPv4 only. No relay: by design, see above.
 - This repository has no license yet.
 
 `AGENTS.md` describes the code for contributors.

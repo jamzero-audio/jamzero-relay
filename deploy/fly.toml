@@ -1,17 +1,32 @@
-# Fly.io: UDP needs a dedicated IPv4 (fly ips allocate-v4) and a socket bound to fly-global-services, otherwise replies
-# leave with the wrong source address. Untested on Fly: check that relayed packets keep the clients' ports before relying on it.
-app = "jamzero-relay"
+# Fly.io. UDP (the clients' address queries) needs a dedicated IPv4 (fly ips allocate-v4) and a UDP socket bound to
+# fly-global-services, otherwise replies leave with the wrong source address; TCP (rooms) listens on all addresses.
+# Not tested on Fly yet: check that the clients' UDP source ports reach the server unchanged (NAT traversal relies on them).
+app = "jamzero-server"
 primary_region = "cdg"
 
 [build]
   dockerfile = "../Dockerfile"
 
-[experimental]
-  cmd = ["--bind", "fly-global-services", "--port", "7078"]
+[env]
+  JAMZERO_SERVER_BIND = "fly-global-services"
 
-# A single machine: the relay keeps who is talking in memory, and Fly's anycast must not split a room over several machines
+# One machine, always running: rooms live in its memory, and anycast must not split them over several machines
 [[services]]
   internal_port = 7078
   protocol = "udp"
+  [[services.ports]]
+    port = 7078
+
+[[services]]
+  internal_port = 7078
+  protocol = "tcp"
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+  # AoO has no connection limit of its own
+  [services.concurrency]
+    type = "connections"
+    soft_limit = 400
+    hard_limit = 500
   [[services.ports]]
     port = 7078

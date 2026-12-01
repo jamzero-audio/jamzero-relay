@@ -1,4 +1,4 @@
-#include "relay_server.hpp"
+#include "discovery_server.hpp"
 
 #include <arpa/inet.h>
 #include <netdb.h>
@@ -7,17 +7,20 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstring>
 
 #include "aoo.h"
+#include "aoo_events.h"
 #include "aoo_server.hpp"
 
-namespace jamzero::relay {
+namespace jamzero::server {
 
-struct RelayServer::Aoo {
+struct DiscoveryServer::Aoo {
     AooServer::Ptr server;
+    std::atomic<int64_t> clients{0};
 };
 
 namespace {
@@ -38,28 +41,31 @@ void initAoo() {
     (void)done;
 }
 
+// An OSC message whose address is exactly `address` (then the null padding of OSC strings)
+bool oscAddressIs(const uint8_t* data, size_t size, const char* address) noexcept {
+    const size_t n = std::strlen(address);
+    return size > n && std::memcmp(data, address, n) == 0 && data[n] == '\0';
+}
+
 }  // namespace
 
-RelayServer::RelayServer() = default;
+DiscoveryServer::DiscoveryServer() = default;
 
-RelayServer::~RelayServer() {
+DiscoveryServer::~DiscoveryServer() {
     aoo_.reset();
     if (fd_ >= 0) ::close(fd_);
 }
 
-bool RelayServer::isRelayMessage(const uint8_t* data, size_t size) noexcept {
-    // Binary: first byte = relay type with the domain bit; OSC: the "/aoo/relay" address
-    if (size >= 4 && data[0] == static_cast<uint8_t>(kAooMsgTypeRelay | kAooBinMsgDomainBit)) return true;
-    static const char kOsc[] = kAooMsgDomain kAooMsgRelay;
-    const size_t n = sizeof(kOsc) - 1;
-    return size > n && std::memcmp(data, kOsc, n) == 0 && (data[n] == '\0' || data[n] == '/');
+bool DiscoveryServer::isDiscoveryMessage(const uint8_t* data, size_t size) noexcept {
+    if (size > 512) return false;  // both are a few dozen bytes
+    return oscAddressIs(data, size, kAooMsgDomain kAooMsgServer kAooMsgQuery) || oscAddressIs(data, size, kAooMsgDomain kAooMsgServer kAooMsgPing);
 }
 
-double RelayServer::now() const {
+double DiscoveryServer::now() const {
     return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
-bool RelayServer::open(const std::string& host, uint16_t port, const RelayLimits& limits, std::string* error) {
+bool DiscoveryServer::open(const std::string& host, uint16_t port, const UdpLimits& limits, std::string* error) {
     initAoo();
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
@@ -81,12 +87,20 @@ bool RelayServer::open(const std::string& host, uint16_t port, const RelayLimits
     ::getsockname(fd_, reinterpret_cast<sockaddr*>(&addr), &len);
     port_ = ntohs(addr.sin_port);
 
-    policy_ = std::make_unique<RelayPolicy>(limits);
+    policy_ = std::make_unique<UdpPolicy>(limits);
     aoo_ = std::make_unique<Aoo>();
     aoo_->server = AooServer::create();
     if (!aoo_->server) return fail(error, "AooServer::create failed");
+    // Connected clients, for the stats line
+    aoo_->server->setEventHandler(
+        [](void* user, const AooEvent* e, AooThreadLevel) {
+            auto* a = static_cast<Aoo*>(user);
+            if (e->type == kAooEventClientLogin) a->clients.fetch_add(1);
+            else if (e->type == kAooEventClientLogout) a->clients.fetch_sub(1);
+        },
+        aoo_.get(), kAooEventModeCallback);
     AooServerSettings settings;
-    settings.options = kAooServerExternalUDPSocket;
+    settings.options = kAooServerExternalUDPSocket;  // UDP goes through our socket and policy; TCP is AoO's own listener
     settings.portNumber = port_;
     settings.socketType = kAooSocketIPv4;
     settings.userData = this;
@@ -94,23 +108,27 @@ bool RelayServer::open(const std::string& host, uint16_t port, const RelayLimits
         return static_cast<AooInt32>(sendCallback(user, data, size, address, addrlen));
     };
     if (aoo_->server->setup(settings) != kAooOk) return fail(error, "AooServer::setup failed (TCP port " + std::to_string(port_) + " taken?)");
-    aoo_->server->setUseInternalRelay(kAooTrue);
+    aoo_->server->setUseInternalRelay(kAooFalse);  // the audio never goes through this server
     return true;
 }
 
-int RelayServer::sendCallback(void* user, const uint8_t* data, int size, const void* address, uint32_t addrlen) {
-    auto* self = static_cast<RelayServer*>(user);
+int DiscoveryServer::sendCallback(void* user, const uint8_t* data, int size, const void* address, uint32_t addrlen) {
+    auto* self = static_cast<DiscoveryServer*>(user);
     if (addrlen < sizeof(sockaddr_in) || static_cast<const sockaddr*>(address)->sa_family != AF_INET) return -1;
     const auto& dst = *static_cast<const sockaddr_in*>(address);
-    if (!self->policy_->mayForward(toEndpoint(dst), static_cast<size_t>(size), self->now())) return 0;
+    {
+        std::lock_guard<std::mutex> lock(self->mutex_);
+        if (!self->policy_->mayReply(toEndpoint(dst), static_cast<size_t>(size), self->now())) return 0;
+    }
     return static_cast<int>(::sendto(self->fd_, data, static_cast<size_t>(size), 0, static_cast<const sockaddr*>(address), addrlen));
 }
 
-int RelayServer::pollOnce(int timeoutMs) {
+int DiscoveryServer::pollOnce(int timeoutMs) {
     pollfd p{fd_, POLLIN, 0};
     const int ready = ::poll(&p, 1, timeoutMs);
     const double t = now();
     if (t >= nextExpiry_) {
+        std::lock_guard<std::mutex> lock(mutex_);
         policy_->expire(t);
         nextExpiry_ = t + 1.0;
     }
@@ -124,15 +142,34 @@ int RelayServer::pollOnce(int timeoutMs) {
         if (n <= 0) break;
         ++count;
         const size_t size = static_cast<size_t>(n);
-        // Only a relay message makes its sender known (a valid destination); anything else is dropped unseen
-        if (!isRelayMessage(buf, size)) {
-            policy_->countNotRelay();
-            continue;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (!isDiscoveryMessage(buf, size)) {
+                policy_->countNotDiscovery();
+                continue;
+            }
+            if (!policy_->admit(toEndpoint(from), now())) continue;
         }
-        if (!policy_->admit(toEndpoint(from), size, now())) continue;
         aoo_->server->handlePacket(buf, static_cast<AooInt32>(size), &from, len);
     }
     return count;
 }
 
-}  // namespace jamzero::relay
+void DiscoveryServer::runTcp() { aoo_->server->run(kAooInfinite); }
+
+void DiscoveryServer::stop() {
+    if (aoo_ && aoo_->server) aoo_->server->stop();
+}
+
+UdpCounters DiscoveryServer::counters(size_t* sources) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (sources) *sources = policy_->sources();
+    return policy_->counters();
+}
+
+uint64_t DiscoveryServer::clientsConnected() const noexcept {
+    const int64_t n = aoo_ ? aoo_->clients.load() : 0;
+    return n > 0 ? static_cast<uint64_t>(n) : 0;
+}
+
+}  // namespace jamzero::server
