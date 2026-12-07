@@ -10,5 +10,5 @@ COPY --from=build /build/jamzero-server /usr/local/bin/jamzero-server
 # AoO's BSD license requires its notice with the binary
 COPY --from=build /build/_deps/aoo-src/LICENSE /usr/share/doc/jamzero-server/AOO-LICENSE
 USER nobody
-EXPOSE 7078/tcp 7078/udp
+EXPOSE 7078/tcp 7078/udp 7079/tcp
 ENTRYPOINT ["/usr/local/bin/jamzero-server"]
