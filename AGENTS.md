@@ -14,6 +14,11 @@ jamzero-server: the Internet meeting point of JamZero (rooms and NAT traversal; 
 - `src/udp_policy.*` (pure, unit-tested): a reply only goes to a source heard within 2 s (a forged query cannot aim
   replies at a third party), 10 packets/s per source, all replies capped at 2000 packets/s and 256 KB/s, at most 4096
   sources. Command-line options (`--help`); `JAMZERO_SERVER_BIND` stands for `--bind`.
+- `src/address_echo.*`: TCP port 7079 (`--echo-port`, 0 off), IPv4 and IPv6: every connection gets "JZADDR 1 <address>\n",
+  the client's IP as seen here, and is closed. A JamZero node learns its public IPv6 address with it (behind NAT66, or a
+  firewall that only opens to an address it sent to); Fly.io carries UDP over IPv4 only, TCP over IPv6 too. Behind Fly's
+  proxy (`--echo-proxy`, `JAMZERO_ECHO_PROXY=1`, `proxy_proto` handler) the address comes from the PROXY v1 line; a
+  connection without one within 2 s is closed unanswered; 64 at once. `tests/test_address_echo.cpp`.
 - AoO's server does not use a client's TCP address (only the addresses the client reports at login), so a TCP proxy in
   front of it (Fly.io) is harmless. It has no client limit of its own ("TODO: check max. client count" in AoO): the
   hosting bounds TCP connections (`fly.toml` concurrency, `LimitNOFILE` in the systemd unit).
@@ -43,4 +48,5 @@ jamzero-server: the Internet meeting point of JamZero (rooms and NAT traversal; 
 
 - Built and tested on macOS (Apple clang, with the local AoO copy; ASan clean, UBSan clean outside AoO). Not verified: the Linux build,
   the Docker image, any deployment, the JamZero client using it (it builds AoO with `AOO_NET OFF` today).
-- Not built: authentication (rooms are open by name; AoO group passwords exist), IPv6, metrics beyond the stats line.
+- Not built: authentication (rooms are open by name; AoO group passwords exist), IPv6 for AoO's UDP (Fly has none; the
+  address echo covers what the clients need), metrics beyond the stats line. Not verified: the echo behind Fly's proxy.

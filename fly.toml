@@ -9,6 +9,7 @@ primary_region = "cdg"
 
 [env]
   JAMZERO_SERVER_BIND = "fly-global-services"
+  JAMZERO_ECHO_PROXY = "1"
 
 # One machine, always running: rooms live in its memory, and anycast must not split them over several machines
 [[services]]
@@ -30,3 +31,19 @@ primary_region = "cdg"
     hard_limit = 500
   [[services.ports]]
     port = 7078
+
+# Address echo (TCP, IPv4 and IPv6): Fly's proxy hands the client's address in a PROXY v1 line
+[[services]]
+  internal_port = 7079
+  protocol = "tcp"
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  min_machines_running = 1
+  [services.concurrency]
+    type = "connections"
+    soft_limit = 50
+    hard_limit = 64
+  [[services.ports]]
+    port = 7079
+    handlers = ["proxy_proto"]
+    proxy_proto_options = { version = "v1" }

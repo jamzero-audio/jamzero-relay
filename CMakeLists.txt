@@ -15,7 +15,7 @@ target_include_directories(udp_policy PUBLIC src)
 target_compile_options(udp_policy PRIVATE -Wall -Wextra)
 
 # The server: AoO's server with its relay off, our filtered UDP socket in front of it
-add_library(discovery_core STATIC src/discovery_server.cpp)
+add_library(discovery_core STATIC src/discovery_server.cpp src/address_echo.cpp)
 target_include_directories(discovery_core PUBLIC src)
 target_link_libraries(discovery_core PUBLIC udp_policy aoo)
 target_compile_options(discovery_core PRIVATE -Wall -Wextra)
@@ -35,4 +35,9 @@ if(BUILD_TESTING)
     target_link_libraries(test_discovery PRIVATE discovery_core Threads::Threads)
     add_test(NAME test_discovery COMMAND test_discovery)
     set_tests_properties(test_discovery PROPERTIES TIMEOUT 60)
+
+    add_executable(test_address_echo tests/test_address_echo.cpp)
+    target_link_libraries(test_address_echo PRIVATE discovery_core Threads::Threads)
+    add_test(NAME test_address_echo COMMAND test_address_echo)
+    set_tests_properties(test_address_echo PROPERTIES TIMEOUT 30)
 endif()
